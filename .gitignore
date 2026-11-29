@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# PyInstaller
+build/
+dist/
+*.exe
+
+# Sensitive config (cookie, personal targets)
+sniper_config.json
+
+# Legacy/local archive (contains old hardcoded cookies)
+archive/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
