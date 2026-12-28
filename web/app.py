@@ -22,10 +22,31 @@ STATIC_DIR = BASE_DIR / "static"
 ASSETS_DIR = BASE_DIR.parent / "assets"
 
 ACCESS_KEY = os.environ.get("ACCESS_KEY", "").strip()
+ENABLE_DOCS = os.environ.get("ENABLE_DOCS", "").strip().lower() in ("1", "true", "yes")
 _raw_origins = os.environ.get("ALLOWED_ORIGINS", "").strip()
 ALLOWED_ORIGINS = [o.strip() for o in _raw_origins.split(",") if o.strip()]
 
-app = FastAPI(title="USSH Sniper Web", version="5.1.0")
+app = FastAPI(
+    title="USSH Sniper Web",
+    version="5.1.0",
+    docs_url="/docs" if ENABLE_DOCS else None,
+    redoc_url="/redoc" if ENABLE_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_DOCS else None,
+)
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    # Explicitly block sourcemap requests
+    if request.url.path.lower().endswith(".map"):
+        return JSONResponse(status_code=404, content={"detail": "Not found"})
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 if ALLOWED_ORIGINS:
     app.add_middleware(

@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#080D11" />
+  <title>USSH SNIPER // COMMAND TERMINAL v5.1</title>
+  <link rel="icon" type="image/png" href="/api/logo" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="grid-bg" aria-hidden="true"></div>
+  <div class="scanlines" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-frame">
+        <img src="/api/logo" alt="USSH" onerror="this.style.display='none'" />
+      </div>
+      <div class="brand-meta">
+        <div class="brand-kicker">SYS://USSH-DKHP/V5.1 <span class="sep">·</span> TACTICAL NODE</div>
+        <h1 class="brand-title">USSH_SNIPER<span class="cursor-blink">_</span></h1>
+      </div>
+    </div>
+
+    <div class="telemetry">
+      <div class="metric">
+        <span class="metric-label">CLOCK</span>
+        <span class="metric-val" id="clockVal">--:--:--</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">TARGETS</span>
+        <span class="metric-val" id="metricTargets">0</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">WATCH</span>
+        <span class="metric-val" id="metricWatch">0</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">LINK</span>
+        <span class="metric-val link-val" id="linkVal">IDLE</span>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="status-pill" id="statusPill">
+        <span class="status-dot"></span>
+        <span id="statusText">Đang chờ</span>
+      </div>
+      <button type="button" class="btn btn-exec" id="primaryActionBtn">▶ Bắt đầu đăng ký</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="console-col">
+      <nav class="tabs" role="tablist">
+        <button type="button" class="tab active" data-tab="courses" role="tab" aria-selected="true">
+          <span class="tab-idx">01</span> HỌC PHẦN
+        </button>
+        <button type="button" class="tab" data-tab="transfer" role="tab" aria-selected="false">
+          <span class="tab-idx">02</span> CHUYỂN LỚP
+        </button>
+        <button type="button" class="tab" data-tab="settings" role="tab" aria-selected="false">
+          <span class="tab-idx">03</span> THIẾT LẬP
+        </button>
+      </nav>
+
+      <!-- 01: COURSES -->
+      <div class="panel tab-panel active" id="tab-courses" role="tabpanel">
+        <div class="panel-head">
+          <div class="panel-title-group">
+            <h2><span class="accent">&gt;</span> DANH SÁCH HỌC PHẦN</h2>
+            <span class="chip" id="targetCountBadge">0 MÔN</span>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn" id="reloadNamesBtn">Tải lại tên</button>
+            <button type="button" class="btn btn-danger-outline" id="removeTargetsBtn" disabled>Xóa mục chọn</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="col-check"><input type="checkbox" id="selectAllTargets" aria-label="Chọn tất cả" /></th>
+                <th class="col-code">MÃ MÔN</th>
+                <th>TÊN MÔN HỌC</th>
+                <th class="col-class">MÃ LỚP HP</th>
+              </tr>
+            </thead>
+            <tbody id="targetsBody"></tbody>
+          </table>
+          <div class="empty-state" id="targetsEmpty">[ EMPTY ] Chưa có học phần trong hàng đợi</div>
+        </div>
+
+        <form class="add-form" id="addTargetForm">
+          <div class="sub-head"><span class="accent">+</span> THÊM MỤC TIÊU</div>
+          <div class="grid-2">
+            <label class="field">
+              <span>MÃ MÔN <em class="req">*</em></span>
+              <input type="text" id="inputSubjectId" placeholder="VD: VNH076" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>MÃ LỚP HỌC PHẦN (TÙY CHỌN)</span>
+              <input type="text" id="inputClassId" placeholder="Để trống = chọn lớp còn chỗ" autocomplete="off" />
+            </label>
+          </div>
+          <div class="form-foot">
+            <span class="hint">// Tên môn tự đồng bộ từ cổng trường khi đã có cookie hợp lệ.</span>
+            <button type="submit" class="btn btn-primary" id="addTargetBtn">+ THÊM HỌC PHẦN</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- 02: TRANSFER -->
+      <div class="panel tab-panel" id="tab-transfer" role="tabpanel">
+        <div class="section-block">
+          <div class="panel-head compact">
+            <div>
+              <h2><span class="accent">&gt;</span> LỚP ĐÃ ĐĂNG KÝ</h2>
+              <p class="term-meta" id="termMeta"></p>
+            </div>
+            <button type="button" class="btn" id="loadEnrolledBtn">↻ Tải lớp đã đăng ký</button>
+          </div>
+
+          <div class="table-wrap small">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="col-class">MÃ LỚP ĐANG GIỮ</th>
+                  <th>TÊN MÔN HỌC</th>
+                </tr>
+              </thead>
+              <tbody id="enrolledBody"></tbody>
+            </table>
+            <div class="empty-state" id="enrolledEmpty">[ STANDBY ] Bấm “Tải lớp đã đăng ký” để quét danh sách</div>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <label class="field-label" for="destinationSelect">LỚP MỤC TIÊU</label>
+          <div class="transfer-controls">
+            <select id="destinationSelect" disabled>
+              <option value="">— Chọn lớp ở bảng trên trước —</option>
+            </select>
+            <button type="button" class="btn" id="transferNowBtn" disabled>Chuyển ngay</button>
+            <button type="button" class="btn" id="addWatchBtn" disabled>+ Thêm vào canh</button>
+          </div>
+          <div class="transfer-note" id="transferNote"></div>
+        </div>
+
+        <div class="section-block">
+          <div class="panel-head compact">
+            <div class="sub-head" id="watchTitle">DANH SÁCH CANH (0)</div>
+          </div>
+          <div class="table-wrap small">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="col-check"><input type="checkbox" id="selectAllWatch" aria-label="Chọn tất cả" /></th>
+                  <th class="col-class">LỚP ĐANG GIỮ</th>
+                  <th class="col-class">LỚP ĐÍCH</th>
+                  <th>TRẠNG THÁI</th>
+                </tr>
+              </thead>
+              <tbody id="watchBody"></tbody>
+            </table>
+            <div class="empty-state" id="watchEmpty">[ EMPTY ] Chưa có cặp lớp cần canh chuyển</div>
+          </div>
+          <div class="form-foot">
+            <button type="button" class="btn btn-danger-outline" id="removeWatchBtn" disabled>Bỏ mục đã chọn</button>
+            <button type="button" class="btn btn-primary" id="watchToggleBtn" disabled>▶ BẮT ĐẦU CANH</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 03: SETTINGS -->
+      <div class="panel tab-panel" id="tab-settings" role="tabpanel">
+        <div class="panel-head compact">
+          <h2><span class="accent">&gt;</span> PHIÊN XÁC THỰC &amp; CẤU HÌNH</h2>
+          <span class="chip">RAM-ONLY</span>
+        </div>
+
+        <p class="hint">
+          // Trường dùng Google Workspace SSO (<code>mssv@hcmussh.edu.vn</code>). Lấy cookie từ
+          <strong>Chrome Extension</strong> hoặc DevTools (<code>F12 → Network → get-data → Cookie</code>).
+        </p>
+
+        <div class="field">
+          <span>COOKIE PHIÊN ĐĂNG NHẬP <em class="req">*</em></span>
+          <div class="input-group">
+            <input type="password" id="cookieInput" placeholder="Dán header Cookie từ hcmussh.edu.vn" autocomplete="off" />
+            <button type="button" class="btn" id="toggleCookieBtn">Hiện</button>
+            <button type="button" class="btn" id="copyCookieBtn">Chép</button>
+            <button type="button" class="btn" id="pasteJsonBtn">Dán JSON</button>
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="rememberCookieCheck" />
+          <span>Lưu cookie cục bộ trên trình duyệt này (<code>localStorage</code>) để giữ sau khi tải lại trang</span>
+        </label>
+
+        <div class="divider"></div>
+
+        <div class="sub-head"><span class="accent">#</span> THAM SỐ ĐỢT ĐĂNG KÝ</div>
+        <div class="grid-2">
+          <label class="field">
+            <span>MÃ CẤU HÌNH (<code>config_id</code>) <em class="req">*</em></span>
+            <input type="text" id="configIdInput" placeholder="VD: 2065" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>NĂM HỌC <em class="req">*</em></span>
+            <input type="text" id="namHocInput" placeholder="VD: 2026 - 2027" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>HỌC KỲ <em class="req">*</em></span>
+            <input type="text" id="hocKyInput" placeholder="VD: 2" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>KHOẢNG NGHỈ (GIÂY, ≥ 0.5)</span>
+            <input type="number" id="delayInput" min="0.5" max="300" step="0.1" value="1.0" />
+          </label>
+        </div>
+
+        <div class="field" id="accessKeyWrap" hidden>
+          <span>MÃ TRUY CẬP SERVER (<code>ACCESS_KEY</code>)</span>
+          <input type="password" id="accessKeyInput" placeholder="Nhập mã truy cập do quản trị viên đặt" autocomplete="off" />
+        </div>
+
+        <div class="settings-footer">
+          <span class="hint">// Cookie chỉ tồn tại trong RAM theo từng phiên, không ghi xuống ổ cứng server.</span>
+          <button type="button" class="btn btn-danger-outline" id="clearLocalBtn">Xóa dữ liệu cục bộ</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel log-panel">
+      <div class="log-header">
+        <div>
+          <div class="log-title">
+            <span class="pulse-dot" id="logPulse"></span>
+            <h2>EVENT_STREAM.LOG</h2>
+          </div>
+          <p class="log-sub" id="infoText">Chưa bắt đầu phiên đăng ký</p>
+        </div>
+        <button type="button" class="btn btn-sm" id="clearLogBtn">CLR</button>
+      </div>
+      <div class="retry-banner" id="retryBanner" hidden></div>
+      <div class="log-body" id="logBody">
+        <div class="log-empty">[ IDLE ] Chờ tín hiệu điều khiển…</div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-left">
+      <span class="footer-copy">© 2026 USSH Sniper · Phát triển bởi <strong>itzL0g4n</strong></span>
+      <span class="sep">|</span>
+      <span class="footer-note">Công cụ hỗ trợ độc lập dành cho sinh viên USSH — không trực thuộc ĐHKHXH&amp;NV - ĐHQG TP.HCM.</span>
+    </div>
+    <div class="footer-right">
+      <span class="footer-meta">BUILD v5.1.0 · TLS · NO-PERSIST</span>
+      <span class="sep">|</span>
+      <a href="https://github.com/itzL0g4n/dkhp-ussh" target="_blank" rel="noopener noreferrer">GITHUB</a>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
