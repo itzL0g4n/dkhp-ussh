@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <title>USSH Sniper Helper</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="hdr">
+    <div class="title">USSH Sniper Helper</div>
+    <div class="sub">Đồng bộ cookie an toàn từ hcmussh.edu.vn</div>
+  </header>
+
+  <main class="body">
+    <div class="status-box" id="statusBox">Đang kiểm tra cookie…</div>
+
+    <div class="meta-grid" id="metaGrid" hidden>
+      <div><span>Mã đợt:</span> <strong id="metaId">—</strong></div>
+      <div><span>Năm học:</span> <strong id="metaYear">—</strong></div>
+      <div><span>Học kỳ:</span> <strong id="metaTerm">—</strong></div>
+      <div><span>Số cookie:</span> <strong id="metaCount">0</strong></div>
+    </div>
+
+    <div class="actions">
+      <button type="button" class="btn primary" id="sendTabBtn" disabled>
+        Gửi vào tab Web Sniper đang mở
+      </button>
+      <button type="button" class="btn" id="copyJsonBtn" disabled>
+        Copy JSON (Cookie + Đợt)
+      </button>
+      <button type="button" class="btn" id="copyCookieBtn" disabled>
+        Copy Cookie thuần
+      </button>
+    </div>
+
+    <p class="hint">
+      1. Đăng nhập <strong>hcmussh.edu.vn</strong> bình thường bằng email sinh viên.<br />
+      2. Bấm <strong>Copy JSON</strong> rồi dán vào tab <strong>Thiết lập → Dán JSON</strong> trên web,
+      hoặc mở tab Web Sniper rồi bấm <strong>Gửi vào tab Web Sniper đang mở</strong>.
+    </p>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>

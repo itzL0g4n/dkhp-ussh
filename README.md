@@ -8,10 +8,17 @@ Công cụ hỗ trợ săn lớp học phần và chuyển lớp tự động ch
 
 ```text
 dkhp-GUI/
-├── sniper_gui.py               # Ứng dụng GUI chính (đăng ký & canh chuyển lớp)
-├── transfer.py                 # Module xử lý logic chuyển lớp & kiểm tra quá tải
+├── sniper_gui.py               # Ứng dụng GUI desktop (đăng ký & canh chuyển lớp)
+├── transfer.py                 # Module xử lý logic chuyển lớp & kiểm tra quá tải (dùng chung)
+├── web/                        # Phiên bản Web (FastAPI + SSE + Dashboard HTML/JS)
+│   ├── app.py                  # API server (deploy lên Render.com)
+│   ├── engine.py               # Quản lý phiên & vòng lặp chạy nền theo từng user
+│   └── static/                 # Giao diện web responsive
+├── extension/                  # Chrome Extension lấy cookie (kể cả HttpOnly) & mã đợt
+├── render.yaml                 # Cấu hình deploy 1-click lên Render.com
+├── requirements-web.txt        # Thư viện Python cho bản Web
 ├── sniper_config.example.json  # Mẫu cấu hình (copy thành sniper_config.json nếu cần)
-├── requirements.txt            # Các thư viện Python cần thiết
+├── requirements.txt            # Các thư viện Python cho bản desktop
 ├── USSH_Sniper.spec            # Cấu hình đóng gói .exe bằng PyInstaller
 ├── assets/
 │   ├── logo_ussh.png           # Logo hiển thị trên giao diện
@@ -54,3 +61,38 @@ Trong **Chuyển lớp**, bấm **Tải lớp đã đăng ký**. Chọn lớp đ
 ```powershell
 python -m PyInstaller --noconfirm USSH_Sniper.spec
 ```
+
+## Chạy bản Web cục bộ
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements-web.txt
+uvicorn web.app:app --reload --port 8000
+```
+
+Mở trình duyệt tại `http://localhost:8000`.
+
+## Deploy lên Render.com
+
+1. Push repo lên GitHub.
+2. Vào [Render Dashboard](https://dashboard.render.com) → **New → Blueprint** và chọn repo này (tự đọc [render.yaml](render.yaml)).
+   - Hoặc tạo **Web Service** thủ công:
+     - **Build Command:** `pip install -r requirements-web.txt`
+     - **Start Command:** `uvicorn web.app:app --host 0.0.0.0 --port $PORT`
+     - **Health Check Path:** `/api/health`
+3. Biến môi trường tùy chọn:
+   - `ACCESS_KEY`: đặt mật khẩu nếu muốn khóa web chỉ cho cá nhân/bạn bè dùng.
+   - `ALLOWED_ORIGINS`: chỉ cần khi gọi API từ domain frontend khác (cách nhau bằng dấu phẩy).
+
+> **Lưu ý:** Gói Free của Render sẽ tự sleep sau ~15 phút không có request HTTP nào tới. Khi đang săn/canh lớp, giữ mở tab trình duyệt (hoặc dùng gói Starter nếu muốn chạy nền 24/7 khi đóng tab). Cookie chỉ giữ tạm trong RAM theo từng phiên, không ghi xuống ổ cứng server.
+
+## Lấy Cookie nhanh bằng Chrome Extension (`extension/`)
+
+Vì trường dùng Google Workspace SSO (`mssv@hcmussh.edu.vn`), web không thể tự đăng nhập thay bạn. Dùng extension kèm theo để lấy cookie an toàn (đọc được cả cookie `HttpOnly`):
+
+1. Mở `chrome://extensions` (hoặc `edge://extensions`), bật **Developer mode**.
+2. Bấm **Load unpacked** và chọn thư mục `extension/`.
+3. Đăng nhập `https://hcmussh.edu.vn` bình thường trên trình duyệt.
+4. Bấm icon **USSH Sniper Helper**:
+   - Đứng ở tab `hcmussh.edu.vn/user/dang-ky-hoc-phan` → bấm **Copy JSON (Cookie + Đợt)** → sang web vào tab **Thiết lập → Dán JSON**.
+   - Hoặc mở tab Web Sniper → bấm **Gửi vào tab Web Sniper đang mở** để đồng bộ thẳng không qua clipboard.

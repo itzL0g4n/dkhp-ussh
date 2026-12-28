@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "USSH Sniper Helper",
+  "version": "1.0.0",
+  "description": "Lấy nhanh cookie phiên đăng nhập (kể cả HttpOnly) và mã đợt ĐKHP từ hcmussh.edu.vn cho USSH Sniper Web / GUI.",
+  "permissions": [
+    "cookies",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://hcmussh.edu.vn/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "USSH Sniper Helper"
+  }
+}
