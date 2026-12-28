@@ -144,8 +144,56 @@ code {
 
 .metric {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
+}
+
+.ic {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
+.ic-sm {
+  width: 13px;
+  height: 13px;
+}
+
+.ic-xs {
+  width: 11px;
+  height: 11px;
+}
+
+.metric .ic {
+  color: var(--dim);
+  width: 13px;
+  height: 13px;
+}
+
+.log-ic {
+  color: var(--muted);
+}
+
+.chip-secure {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  border-color: rgba(62, 207, 142, 0.3);
+  background: var(--accent-soft);
+}
+
+.label-ic {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.footer-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .metric-label {
@@ -215,6 +263,10 @@ code {
 /* Buttons */
 .btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   font-family: var(--sans);
   font-size: 12.5px;
   font-weight: 500;
@@ -338,6 +390,9 @@ code {
 
 .tab {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   border: 0;
   background: transparent;
   color: var(--muted);

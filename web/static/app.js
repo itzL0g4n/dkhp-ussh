@@ -38,6 +38,23 @@ retryTimer: null,
 clockTimer: null,
 toastTimer: null,
 };
+const ICONS = {
+play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+square: '<rect width="16" height="16" x="4" y="4" rx="2"/>',
+refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+eyeOff: '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
+loader: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
+};
+function setBtnIconLabel(btn, iconKey, label) {
+const body = ICONS[iconKey] || "";
+const svg = body
+? `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
+: "";
+btn.replaceChildren();
+if (svg) btn.insertAdjacentHTML("beforeend", svg);
+btn.appendChild(document.createTextNode(label));
+}
 function showToast(msg) {
 const el = $("toast");
 el.textContent = msg;
@@ -186,14 +203,15 @@ pulse.classList.toggle("active", state.busy && !isStopping);
 if (state.busy) {
 btn.disabled = isStopping;
 btn.classList.add("is-running");
-if (state.mode === "registering") btn.textContent = "■ Dừng đăng ký";
-else if (state.mode === "watching") btn.textContent = "■ Dừng canh";
-else if (state.mode === "loading_transfer") btn.textContent = "■ Dừng tải";
-else btn.textContent = "Đang xử lý…";
+if (state.mode === "registering") setBtnIconLabel(btn, "square", "Dừng đăng ký");
+else if (state.mode === "watching") setBtnIconLabel(btn, "square", "Dừng canh");
+else if (state.mode === "loading_transfer") setBtnIconLabel(btn, "square", "Dừng tải");
+else setBtnIconLabel(btn, "loader", "Đang xử lý…");
 } else {
 btn.disabled = false;
 btn.classList.remove("is-running");
-btn.textContent = state.activeTab === "transfer" ? "↻ Tải lớp đã đăng ký" : "▶ Bắt đầu đăng ký";
+if (state.activeTab === "transfer") setBtnIconLabel(btn, "refresh", "Tải lớp đã đăng ký");
+else setBtnIconLabel(btn, "play", "Bắt đầu đăng ký");
 }
 $("infoText").textContent = state.infoText;
 renderRetryBanner();
@@ -226,11 +244,11 @@ const watchBtn = $("watchToggleBtn");
 if (state.mode === "watching" && state.busy) {
 const isStopping = state.statusText.includes("dừng");
 watchBtn.disabled = isStopping;
-watchBtn.textContent = isStopping ? "Đang dừng…" : "■ Dừng canh";
+setBtnIconLabel(watchBtn, isStopping ? "loader" : "square", isStopping ? "Đang dừng…" : "Dừng canh");
 watchBtn.classList.remove("btn-primary");
 watchBtn.classList.add("btn-danger");
 } else {
-watchBtn.textContent = "▶ BẮT ĐẦU CANH";
+setBtnIconLabel(watchBtn, "play", "Bắt đầu canh");
 watchBtn.classList.add("btn-primary");
 watchBtn.classList.remove("btn-danger");
 watchBtn.disabled = locked || state.watchPairs.length === 0;
@@ -767,7 +785,7 @@ $("toggleCookieBtn").addEventListener("click", () => {
 const input = $("cookieInput");
 const show = input.type === "password";
 input.type = show ? "text" : "password";
-$("toggleCookieBtn").textContent = show ? "Ẩn" : "Hiện";
+setBtnIconLabel($("toggleCookieBtn"), show ? "eyeOff" : "eye", show ? "Ẩn" : "Hiện");
 });
 $("copyCookieBtn").addEventListener("click", async () => {
 const val = $("cookieInput").value.trim();
@@ -833,6 +851,7 @@ importConfigObject(event.data.payload);
 }
 async function init() {
 loadLocal();
+setBtnIconLabel($("toggleCookieBtn"), "eye", "Hiện");
 bindEvents();
 updateClock();
 renderTargets();
