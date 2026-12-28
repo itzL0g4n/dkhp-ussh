@@ -6,10 +6,8 @@
   "delay": 1.0,
   "targets": [
     {
-      "ten_goi_nho": "Tên gợi nhớ",
-      "ma_lop_hp": "",
-      "ma_mon": "MA_MON",
-      "ten_mon_full": "Tên môn đầy đủ"
+      "ma_mon": "VNH076",
+      "ma_lop_hp": ""
     }
   ]
 }

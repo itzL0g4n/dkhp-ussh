@@ -7,15 +7,20 @@ import urllib3
 from datetime import datetime
 import json
 import math
+from queue import SimpleQueue
 import os
 import sys
 import tkinter as tk
 from tkinter import ttk
+from concurrent.futures import ThreadPoolExecutor
+
+import transfer
 
 # Disable warnings
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-CONFIG_FILE = "sniper_config.json"
+CONFIG_FILE = (os.path.join(os.path.dirname(sys.executable), "sniper_config.json")
+               if getattr(sys, "frozen", False) else "sniper_config.json")
 
 # ── Appearance ────────────────────────────────────────────────────────────────
 ctk.set_appearance_mode("light")
@@ -82,6 +87,16 @@ class SniperApp:
         self.cookie_visible = False
         self.is_running = False
         self.targets = []
+        self.catalog = {}
+        self.catalog_job = None
+        self.catalog_status = "Chưa tải tên môn"
+        self.transfer_data = None
+        self.transfer_busy = False
+        self.watch_stop = None
+        self.load_stop = None
+        self.watch_pairs = {}
+        self.transfer_worker = ThreadPoolExecutor(max_workers=1)
+        self.registration_thread = None
 
         self._setup_ttk_styles()
         self._build_header()
@@ -94,17 +109,24 @@ class SniperApp:
         self.tabs = ttk.Notebook(body, style="Workspace.TNotebook")
         self.tabs.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
         courses = ctk.CTkFrame(self.tabs, fg_color=SURFACE, corner_radius=0)
+        self.transfer_tab = ctk.CTkFrame(self.tabs, fg_color=SURFACE, corner_radius=0)
         self.settings = ctk.CTkFrame(self.tabs, fg_color=SURFACE, corner_radius=0)
         self.tabs.add(courses, text="Học phần")
+        self.tabs.add(self.transfer_tab, text="Chuyển lớp")
         self.tabs.add(self.settings, text="Thiết lập")
         self.tabs.enable_traversal()
         self._build_targets(courses)
+        self._build_transfer()
         self._build_settings(self.settings)
 
         journal = ctk.CTkFrame(body, fg_color=CONSOLE, corner_radius=10)
         journal.grid(row=0, column=1, sticky="nsew")
         self._build_log(journal)
         self.load_settings()
+        self.tabs.bind("<<NotebookTabChanged>>", self._sync_header)
+        for var in (self.cookie_var, self.config_id_var, self.nam_hoc_var, self.hoc_ky_var):
+            var.trace_add("write", self._settings_changed)
+        self._reset_transfer()
 
     def _setup_ttk_styles(self):
         style = ttk.Style(self.root)
@@ -164,16 +186,18 @@ class SniperApp:
         self.del_btn = button(title_row, "Xóa mục chọn", self.remove_target, width=106)
         self.del_btn.pack(side="right")
         self.del_btn.configure(state="disabled")
+        self.reload_names_btn = button(title_row, "Tải lại tên", self._lookup_names, width=92)
+        self.reload_names_btn.pack(side="right", padx=(0, 6))
 
         table = ctk.CTkFrame(panel, fg_color=SURFACE, border_width=1, border_color=LINE, corner_radius=0)
         table.pack(fill="both", expand=True, pady=(0, 14))
-        columns = (("subject_id", "Mã môn", 90), ("name", "Tên gợi nhớ", 125),
-                   ("class_id", "Mã lớp HP", 130), ("full_name", "Tên môn đầy đủ", 165))
+        columns = (("subject_id", "Mã môn", 105), ("full_name", "Tên môn học", 240),
+                   ("class_id", "Mã lớp học phần", 155))
         self.tree = ttk.Treeview(table, columns=[col for col, _, _ in columns], height=3,
                                  show="headings", style="Courses.Treeview", selectmode="extended")
         for col, title, width in columns:
             self.tree.heading(col, text=title, anchor="w")
-            self.tree.column(col, width=width, minwidth=55, anchor="w")
+            self.tree.column(col, width=width, minwidth=55, anchor="w", stretch=col == "full_name")
         scroll = ctk.CTkScrollbar(table, command=self.tree.yview, width=12, height=30, fg_color=SURFACE,
                                   button_color="#CADADA", button_hover_color="#93AEAE")
         scroll.pack(side="right", fill="y", pady=1, padx=(0, 1))
@@ -188,13 +212,387 @@ class SniperApp:
         form.pack(fill="x")
         form.columnconfigure((0, 1), weight=1, uniform="target")
         self.t_subject_id = field(form, "Mã môn (bắt buộc)", 0, 0, placeholder="VD: VNH070")
-        self.t_class_id = field(form, "Mã lớp học phần", 0, 1, placeholder="Để trống để chọn bất kỳ lớp nào")
-        self.t_name = field(form, "Tên gợi nhớ", 1, 0, placeholder="VD: Văn học VN")
-        self.t_full_name = field(form, "Tên môn đầy đủ", 1, 1, placeholder="VD: Tổng quan văn học VN")
-        for entry in (self.t_subject_id, self.t_class_id, self.t_name, self.t_full_name):
+        self.t_class_id = field(form, "Mã lớp học phần (tùy chọn)", 0, 1, placeholder="Để trống để chọn lớp còn chỗ")
+        for entry in (self.t_subject_id, self.t_class_id):
             entry.bind("<Return>", lambda _: self.add_target(), add="+")
-        self.add_btn = button(panel, "+  Thêm học phần", self.add_target, primary=True, width=144)
-        self.add_btn.pack(anchor="e")
+        actions = ctk.CTkFrame(panel, fg_color="transparent")
+        actions.pack(fill="x")
+        self.add_btn = button(actions, "+  Thêm học phần", self.add_target, primary=True, width=144)
+        self.add_btn.pack(side="right")
+        label(actions, "Tên môn tự cập nhật khi thêm học phần.", 12, MUTED).pack(side="left")
+
+    def _build_transfer(self):
+        panel = ctk.CTkFrame(self.transfer_tab, fg_color="transparent")
+        panel.pack(fill="both", expand=True, padx=16, pady=10)
+        label(panel, "Lớp đã đăng ký", 18, bold=True).pack(anchor="w")
+        self.term_label = label(panel, "", 13, MUTED)
+        self.term_label.pack(anchor="w", pady=(0, 5))
+        table = ctk.CTkFrame(panel, fg_color=SURFACE)
+        table.pack(fill="both", expand=True)
+        self.enrolled = ttk.Treeview(table, columns=("code", "name"), show="headings",
+                                     style="Courses.Treeview", height=1, selectmode="browse")
+        self.enrolled.heading("code", text="Mã lớp đang giữ", anchor="w")
+        self.enrolled.heading("name", text="Tên môn học", anchor="w")
+        self.enrolled.column("code", width=165, stretch=False)
+        self.enrolled.column("name", width=220)
+        self.enrolled.tag_configure("odd", background="#F3F7F6")
+        scroll = ctk.CTkScrollbar(table, command=self.enrolled.yview, height=30, width=12,
+                                  fg_color=SURFACE, button_color="#CADADA", button_hover_color="#93AEAE")
+        scroll.pack(side="right", fill="y")
+        self.enrolled.configure(yscrollcommand=scroll.set)
+        self.enrolled.pack(fill="both", expand=True)
+        self.enrolled.bind("<<TreeviewSelect>>", self._show_choices)
+        self.transfer_empty = label(table, "", 14, MUTED)
+
+        label(panel, "Lớp muốn chuyển đến", 13, bold=True).pack(anchor="w", pady=(5, 3))
+        choose = ctk.CTkFrame(panel, fg_color="transparent")
+        choose.pack(fill="x")
+        self.add_watch_btn = button(choose, "+ Thêm vào danh sách", self._add_watch, width=157)
+        self.add_watch_btn.pack(side="right")
+        self.submit_btn = button(choose, "Chuyển ngay", self._confirm_transfer, width=108)
+        self.submit_btn.pack(side="right", padx=6)
+        self.destination = ttk.Combobox(choose, width=12, state="disabled", font=("Segoe UI", 11))
+        self.destination.pack(side="left", fill="x", expand=True, ipady=4)
+        self.destination.bind("<<ComboboxSelected>>", self._check_choice)
+        self.transfer_note = label(panel, "", 13, MUTED, justify="left", wraplength=450)
+        self.transfer_note.pack(fill="x", pady=(3, 6))
+        self.watch_title = label(panel, "Danh sách canh", 17, bold=True)
+        self.watch_title.pack(anchor="w", pady=(0, 4))
+        watch_table = ctk.CTkFrame(panel, fg_color=SURFACE)
+        watch_table.pack(fill="both", expand=True)
+        self.watch_tree = ttk.Treeview(watch_table, columns=("old", "new", "status"), show="headings",
+                                       style="Courses.Treeview", height=1, selectmode="extended")
+        for col, caption, width in (("old", "Lớp đang giữ", 140), ("new", "Lớp muốn chuyển", 145),
+                                    ("status", "Trạng thái", 175)):
+            self.watch_tree.heading(col, text=caption, anchor="w")
+            self.watch_tree.column(col, width=width, minwidth=95)
+        bar = ctk.CTkScrollbar(watch_table, command=self.watch_tree.yview, height=30, width=12,
+                               fg_color=SURFACE, button_color="#CADADA", button_hover_color="#93AEAE")
+        bar.pack(side="right", fill="y")
+        self.watch_tree.configure(yscrollcommand=bar.set)
+        self.watch_tree.pack(fill="both", expand=True)
+        self.watch_tree.bind("<<TreeviewSelect>>", self._sync_watch)
+        actions = ctk.CTkFrame(panel, fg_color="transparent")
+        actions.pack(fill="x", pady=(6, 0))
+        self.remove_watch_btn = button(actions, "Bỏ mục đã chọn", self._remove_watch, width=135)
+        self.remove_watch_btn.pack(side="left")
+        self.watch_btn = button(actions, "Bắt đầu canh", self._confirm_watch, primary=True, width=158)
+        self.watch_btn.pack(side="right")
+
+    def _sync_watch(self, event=None):
+        self.watch_title.configure(text=f"Danh sách canh ({len(self.watch_pairs)})")
+        editable = not self.transfer_busy and not self.is_running
+        self.remove_watch_btn.configure(state="normal" if editable and self.watch_tree.selection() else "disabled")
+        if self.watch_stop is None:
+            self.watch_btn.configure(state="normal" if editable and self.watch_pairs else "disabled")
+
+    def _queue_pair(self, source, target):
+        self.watch_pairs[source.code] = (source, target)
+        self.watch_tree.insert("", "end", iid=source.code, values=(source.code, target, "Chờ bắt đầu"))
+        self._sync_watch()
+
+    def _add_watch(self):
+        target = self.destination.get()
+        if self.transfer_busy or not self.transfer_data or not target:
+            return
+        if self.source.code in self.watch_pairs:
+            self.transfer_note.configure(text="Lớp này đã có trong danh sách. Bỏ mục cũ để đổi lớp đích.")
+            return
+        self._queue_pair(self.source, target)
+        self.watch_tree.see(self.source.code)
+        self.add_watch_btn.configure(state="disabled")
+        self.transfer_note.configure(text=f"Đã thêm {self.source.code} → {target}.")
+
+    def _remove_watch(self):
+        if self.transfer_busy:
+            return
+        for code in self.watch_tree.selection():
+            del self.watch_pairs[code]
+            self.watch_tree.delete(code)
+        self._sync_watch()
+        self._check_choice()
+
+    def _watch_update(self, source, status, verified):
+        code = source.code
+        if code not in self.watch_pairs:
+            return
+        target = self.watch_pairs[code][1]
+        if verified:
+            self.log(f"Đã xác minh chuyển từ {code} sang {target}.", "success")
+            del self.watch_pairs[code]
+            self.watch_tree.delete(code)
+            self._sync_watch()
+        elif self.watch_tree.set(code, "status") != status:
+            self.watch_tree.set(code, "status", "Xem nhật ký" if "\n" in status else status)
+            if status not in ("Đang chuyển", "Đang xác minh", "Đang chờ chỗ"):
+                self.log(f"{code} → {target} · {status}", "warn")
+
+    def _sync_header(self, event=None):
+        if self.is_running:
+            return
+        if self.load_stop is not None:
+            self.btn_action.configure(text="Dừng tải", command=self._stop_load, state="normal")
+            return
+        transfer_active = self.tabs.select() == str(self.transfer_tab)
+        self.btn_action.configure(text="Tải lớp đã đăng ký" if transfer_active else "Bắt đầu đăng ký",
+                                  command=self._load_transfer if transfer_active else self.toggle_sniper,
+                                  state="disabled" if self.transfer_busy else "normal")
+
+    def _settings_changed(self, *_):
+        self._reset_transfer()
+        if self.catalog_job is not None:
+            self.catalog_job.cancel()
+            self.catalog_job = None
+        self.catalog.clear()
+        self.catalog_status = "Chưa tải tên môn"
+        for target in self.targets:
+            target.pop("ten_mon_full", None)
+        self._show_names()
+
+    def _reset_transfer(self, *_):
+        self.transfer_data = None
+        self.enrolled.delete(*self.enrolled.get_children())
+        self.term_label.configure(text=f"Năm học {self.nam_hoc_var.get()}   ·   Học kỳ {self.hoc_ky_var.get()}"
+                                       f"   ·   Mã cấu hình {self.config_id_var.get()}")
+        self.transfer_empty.configure(text="Bấm “Tải lớp đã đăng ký” để xem các môn đang giữ.")
+        self.transfer_empty.place(relx=0.5, rely=0.55, anchor="center")
+        self._show_choices()
+        self._sync_watch()
+
+    def _show_choices(self, event=None):
+        if self.watch_stop is not None:
+            return
+        self.destination.set("")
+        self.destination.configure(state="disabled", values=())
+        self.submit_btn.configure(state="disabled")
+        self.add_watch_btn.configure(state="disabled")
+        self.transfer_note.configure(text="Chọn một học phần trong bảng để xem các lớp cùng môn."
+                                     if self.transfer_data else "", text_color=MUTED)
+        selected = self.enrolled.selection()
+        if not selected or not self.transfer_data or self.transfer_busy:
+            return
+        self.source = self.sections[selected[0]]
+        try:
+            self.options = transfer.alternatives(self.transfer_data, self.source)
+        except transfer.TransferError as exc:
+            self.transfer_note.configure(text=str(exc))
+            return
+        if not self.options:
+            self.transfer_note.configure(text="Không tìm thấy lớp khác cho môn này trong dữ liệu của trường.")
+            return
+        self.destination.configure(state="readonly", values=sorted(self.options))
+        self.transfer_note.configure(text="Chọn mã lớp mới để kiểm tra sĩ số và trùng lịch.")
+
+    def _check_choice(self, event=None):
+        if self.watch_stop is not None:
+            return
+        self.submit_btn.configure(state="disabled")
+        self.add_watch_btn.configure(state="disabled")
+        target = self.destination.get()
+        if not target or not self.transfer_data or self.transfer_busy:
+            return
+        row = self.options[target]
+        try:
+            available = transfer.validate(self.transfer_data, self.source, target, allow_full=True)
+            if self.is_conflict(target, self.transfer_data, exclude=self.source.code):
+                raise transfer.TransferError("Lớp mới trùng lịch với một học phần khác.")
+        except (transfer.TransferError, ValueError, TypeError) as exc:
+            self.transfer_note.configure(text=str(exc), text_color="#A03936")
+            return
+        details = f"{self.source.code} → {target}   ·   Sĩ số {row['siSo']}/{row['soLuongDuKien']}"
+        if not available:
+            details += "   ·   Đã đầy"
+        if row.get("thu") and row.get("tiet"):
+            details += f"\nThứ {row['thu']} · Tiết {row['tiet']}"
+        self.transfer_note.configure(text=details, text_color=TEAL)
+        if not self.is_running:
+            if self.source.code not in self.watch_pairs:
+                self.add_watch_btn.configure(state="normal")
+            if available:
+                self.submit_btn.configure(state="normal")
+
+    def _load_transfer(self):
+        if not all(v.get().strip() for v in (self.cookie_var, self.config_id_var, self.nam_hoc_var, self.hoc_ky_var)):
+            self.tabs.select(self.settings)
+            messagebox.showwarning("Thiếu thiết lập", "Điền cookie, mã cấu hình, năm học và học kỳ.", parent=self.root)
+            return
+        self._run_transfer()
+
+    def _confirm_transfer(self):
+        target = self.destination.get()
+        if not target or self.transfer_busy or self.is_running or not self.transfer_data:
+            return
+        source = self.source
+        if messagebox.askyesno("Xác nhận chuyển lớp",
+                               f"{source.name}\n\nĐăng ký {target} thay cho {source.code}?",
+                               parent=self.root, default="no"):
+            self._run_transfer(source, target)
+
+    def _confirm_watch(self):
+        if not self.watch_pairs or self.transfer_busy or self.is_running:
+            return
+        if not all(v.get().strip() for v in (self.cookie_var, self.config_id_var, self.nam_hoc_var, self.hoc_ky_var)):
+            self.tabs.select(self.settings)
+            messagebox.showwarning("Thiếu thiết lập", "Điền cookie, mã cấu hình, năm học và học kỳ.", parent=self.root)
+            return
+        delay = self._read_delay()
+        if delay is None:
+            return
+        summary = "\n".join(f"{code} → {target}" for code, (_, target) in self.watch_pairs.items())
+        interval = max(1.0, delay)
+        if messagebox.askyesno(
+            "Canh chuyển lớp",
+            f"{summary}\n\n"
+            f"Kiểm tra mỗi {interval:g} giây và tự chuyển ngay khi có chỗ. "
+            "Nếu cổng trường quá tải, ứng dụng sẽ đợi rồi thử lại.\n\nBắt đầu canh?",
+            parent=self.root, default="no",
+        ):
+            self._run_transfer(interval=interval)
+
+    def _stop_load(self):
+        if self.load_stop is not None:
+            self.load_stop.set()
+            self.btn_action.configure(text="Đang dừng…", state="disabled")
+            self.transfer_note.configure(text="Đang dừng tải danh sách…")
+
+    def _stop_watch(self):
+        if self.watch_stop is not None:
+            self.watch_stop.set()
+            self.watch_btn.configure(text="Đang dừng…", state="disabled")
+            self.transfer_note.configure(text="Đang chờ yêu cầu hiện tại kết thúc…")
+
+    def _run_transfer(self, source=None, target=None, interval=None):
+        if self.is_running or self.transfer_busy:
+            return
+        if self.registration_thread and self.registration_thread.is_alive():
+            self.log("Đợi phiên đăng ký trước dừng hẳn rồi tải lại.", "warn")
+            return
+        config = self._request_config()
+        self.transfer_busy = True
+        loading = self.load_stop = threading.Event() if source is None and interval is None else None
+        self._reset_transfer()
+        self._sync_header()
+        self.tabs.tab(0, state="disabled")
+        self.tabs.tab(self.settings, state="disabled")
+        pair = f"{source.code} → {target}" if source else ""
+        action = f"Đang kiểm tra {pair}…" if source else "Đang tải lớp đã đăng ký…"
+        stop = None
+        progress = SimpleQueue()
+        if interval is not None:
+            config["DELAY"] = interval
+            stop = self.watch_stop = threading.Event()
+            pairs = list(self.watch_pairs.values())
+            for item, _ in pairs:
+                self.watch_tree.set(item.code, "status", "Đang kiểm tra")
+            action = f"Đang canh {len(pairs)} lớp"
+            self.watch_btn.configure(text="Dừng canh", command=self._stop_watch, state="normal",
+                                     fg_color="#A03936", hover_color="#822523")
+        self.transfer_empty.configure(text=action)
+        self.status_label.configure(text="●  Đang canh" if stop else "●  Đang xử lý")
+        self.info_text.configure(text=action)
+        self.log(action, "request")
+
+        def report(message, delay):
+            progress.put((None, message, time.monotonic() + delay))
+
+        def update(item, status, verified):
+            progress.put((item, status, verified))
+
+        def work():
+            with transfer.session_for(config) as session:
+                if stop:
+                    return transfer.watch_transfers(session, config, pairs, self.is_conflict, stop, report, update)
+                if source:
+                    return transfer.submit_transfer(session, config, source, target, self.is_conflict)
+                return transfer.load_enrolled(session, config, loading, report)
+
+        future = self.transfer_worker.submit(work)
+        previous = ""
+        deadline = 0
+        displayed = ""
+
+        def finish():
+            nonlocal previous, deadline, displayed
+            done = future.done()
+            if stop or loading:
+                while not progress.empty():
+                    item, message, value = progress.get()
+                    if item is not None:
+                        self._watch_update(item, message, value)
+                        continue
+                    deadline = value
+                    if message != previous:
+                        self.log(message, "warn" if "quá tải" in message else "info")
+                        previous = message
+                seconds = math.ceil(deadline - time.monotonic())
+                note = previous + (f" Thử lại sau {seconds} giây." if seconds > 0 else "")
+                if note != displayed and not (stop or loading).is_set():
+                    self.transfer_note.configure(text=note)
+                    displayed = note
+            if not done:
+                self.root.after(80, finish)
+                return
+            self.transfer_busy = False
+            self.load_stop = None
+            if loading:
+                self.transfer_note.configure(text="")
+            if stop:
+                self.watch_stop = None
+                self.watch_btn.configure(text="Bắt đầu canh", command=self._confirm_watch, state="disabled",
+                                         fg_color=TEAL, hover_color=TEAL_HOVER)
+                for code in self.watch_pairs:
+                    if self.watch_tree.set(code, "status") in ("Đang chuyển", "Đang xác minh", "Đang chờ chỗ",
+                                                               "Đang kiểm tra", "Vừa hết chỗ"):
+                        self.watch_tree.set(code, "status", "Đã dừng")
+                self._reset_transfer()
+            self._sync_watch()
+            self.tabs.tab(0, state="normal")
+            self.tabs.tab(self.settings, state="normal")
+            self._sync_header()
+            self.status_label.configure(text="●  Đang chờ")
+            self.info_text.configure(text="Chuyển lớp · " + datetime.now().strftime("%H:%M:%S"))
+            try:
+                self.transfer_data = future.result()
+                if self.transfer_data is None:
+                    if loading:
+                        self.transfer_empty.configure(text="Đã dừng tải danh sách lớp.")
+                        self.log("Đã dừng tải danh sách lớp.", "info")
+                        return
+                    self.log("Đã dừng canh. Tải lại danh sách để xem lớp đang giữ.", "info")
+                    return
+                self.sections = transfer.registered(self.transfer_data)
+            except Exception as exc:
+                error = transfer.error_message(exc)
+                self.transfer_empty.configure(text="Cổng trường đang giới hạn lượt truy cập."
+                                              if isinstance(exc, transfer.Busy) else "Chưa tải được danh sách lớp.")
+                note = error if len(error) <= 150 else error[:115] + "… Xem nhật ký để biết chi tiết."
+                self.transfer_note.configure(text=note, text_color="#A03936")
+                self.log(f"{pair} · {error}" if pair else error, "warn")
+                return
+            if self.sections:
+                self.transfer_empty.place_forget()
+            else:
+                self.transfer_empty.configure(text="Chưa có lớp đã đăng ký trong đợt này.")
+            self.catalog.update(transfer.course_catalog(self.transfer_data))
+            self._show_names()
+            for i, section in enumerate(self.sections.values()):
+                self.enrolled.insert("", "end", iid=section.code, values=(section.code, section.name),
+                                     tags=("odd",) if i % 2 else ())
+            manual_queued = source and self.watch_pairs.get(source.code) == (source, target)
+            for item, dest in list(self.watch_pairs.values()):
+                if dest in self.sections and item.code not in self.sections:
+                    self._watch_update(item, "Đã chuyển", True)
+            if stop:
+                self.log(f"Đã dừng canh. Còn {len(self.watch_pairs)} mục trong danh sách.", "info")
+            elif source:
+                if not manual_queued:
+                    self.log(f"Đã xác minh chuyển từ {source.code} sang {target}.", "success")
+                self.enrolled.selection_set(target)
+                self.enrolled.see(target)
+            else:
+                self.log(f"Đã tải {len(self.sections)} lớp đã đăng ký.", "info")
+
+        self.root.after(80, finish)
 
     def _build_settings(self, parent):
         panel = ctk.CTkFrame(parent, fg_color="transparent")
@@ -263,6 +661,8 @@ class SniperApp:
     def _sync_delete(self, event=None):
         enabled = self.tree.selection() and not self.is_running
         self.del_btn.configure(state="normal" if enabled else "disabled")
+        can_load = self.targets and not self.is_running and self.catalog_job is None
+        self.reload_names_btn.configure(state="normal" if can_load else "disabled")
 
     def _update_ui_state(self, running: bool):
         self.status_label.configure(text="●  Đang đăng ký" if running else "●  Đang chờ",
@@ -272,11 +672,15 @@ class SniperApp:
                                   hover_color="#FFE7E2" if running else "#C1F4DF")
         if not running:
             self.info_text.configure(text="Đã dừng phiên đăng ký")
+            self._show_names()
         state = "disabled" if running else "normal"
         for entry in (self.config_id_entry, self.nam_hoc_entry, self.hoc_ky_entry, self.delay_entry,
-                      self.cookie_entry, self.t_name, self.t_class_id, self.t_subject_id, self.t_full_name):
+                      self.cookie_entry, self.t_class_id, self.t_subject_id):
             entry.configure(state=state)
         self.add_btn.configure(state=state)
+        self.tabs.tab(self.transfer_tab, state=state)
+        self._sync_header()
+        self._sync_watch()
         self._sync_delete()
 
     def log(self, msg, type="INFO"):
@@ -304,27 +708,65 @@ class SniperApp:
     def add_target(self):
         if self.is_running:
             return
-        name       = self.t_name.get().strip()
-        class_id   = self.t_class_id.get().strip()
-        subject_id = self.t_subject_id.get().strip()
-        full_name  = self.t_full_name.get().strip()
+        class_id = self.t_class_id.get().strip().upper()
+        subject_id = self.t_subject_id.get().strip().upper()
 
         if not subject_id:
             messagebox.showwarning("Thiếu mã môn", "Nhập mã môn để thêm học phần.", parent=self.root)
             self.t_subject_id.focus_set()
             return
 
-        self.targets.append({
-            "ten_goi_nho": name,
-            "ma_lop_hp":   class_id,
-            "ma_mon":      subject_id,
-            "ten_mon_full": full_name
-        })
+        self.targets.append({"ma_mon": subject_id, "ma_lop_hp": class_id})
         self._refresh_tree()
-        for e in (self.t_name, self.t_class_id, self.t_subject_id, self.t_full_name):
+        for e in (self.t_class_id, self.t_subject_id):
             e.delete(0, tk.END)
         self.tree.see(self.tree.get_children()[-1])
         self.t_subject_id.focus_set()
+        if subject_id in self.catalog:
+            self._show_names()
+        else:
+            self._lookup_names()
+
+    def _show_names(self):
+        for item, target in zip(self.tree.get_children(), self.targets):
+            name = self.catalog.get(target["ma_mon"])
+            if name:
+                target["ten_mon_full"] = name
+            self.tree.set(item, "full_name", target.get("ten_mon_full") or self.catalog_status)
+        self._sync_delete()
+
+    def _lookup_names(self):
+        if self.is_running or not self.targets or self.catalog_job is not None:
+            return
+        config = self._request_config()
+        if not all(config.values()):
+            self.catalog_status = "Thiếu thiết lập"
+            self.log("Điền cookie và thông tin đợt đăng ký trong Thiết lập, sau đó bấm Tải lại tên.", "warn")
+            self._show_names()
+            return
+        self.catalog_status = "Đang tải tên môn…"
+        job = self.catalog_job = self.transfer_worker.submit(transfer.fetch_catalog, config)
+        self._show_names()
+
+        def finish():
+            if self.catalog_job is not job:
+                return
+            if not job.done():
+                self.root.after(80, finish)
+                return
+            self.catalog_job = None
+            try:
+                names = job.result()
+            except Exception as exc:
+                self.catalog_status = "Trường đang quá tải" if isinstance(exc, transfer.Busy) else "Chưa tải được tên"
+                self.log(f"Tra tên môn · {transfer.error_message(exc)}", "warn")
+            else:
+                self.catalog.update(names)
+                self.catalog_status = "Không tìm thấy trong đợt này"
+            if not self.is_running:
+                self._show_names()
+
+        self.root.after(80, finish)
 
     def remove_target(self):
         selected = self.tree.selection()
@@ -345,8 +787,8 @@ class SniperApp:
         for i, t in enumerate(self.targets):
             tag = "odd" if i % 2 else "even"
             self.tree.insert("", "end", tags=(tag,),
-                             values=(t["ma_mon"], t["ten_goi_nho"] or "—",
-                                     t["ma_lop_hp"] or "Bất kỳ", t["ten_mon_full"] or "—"))
+                             values=(t["ma_mon"], t.get("ten_mon_full") or self.catalog_status,
+                                     t["ma_lop_hp"] or "Bất kỳ"))
         self.count_label.configure(text=f"  {len(self.targets)} môn  ")
         if self.targets:
             self.table_empty.place_forget()
@@ -368,7 +810,24 @@ class SniperApp:
                 self.nam_hoc_var.set(data.get("nam_hoc", "2025 - 2026"))
                 self.hoc_ky_var.set(data.get("hoc_ky", "2"))
                 self.delay_var.set(data.get("delay", 1.0))
-                self.targets = data.get("targets", [])
+                self.targets = [
+                    {"ma_mon": item["ma_mon"].strip().upper(),
+                     "ma_lop_hp": (item.get("ma_lop_hp") or "").strip().upper()}
+                    for item in data.get("targets", []) if item.get("ma_mon")
+                ]
+                self.watch_pairs.clear()
+                self.watch_tree.delete(*self.watch_tree.get_children())
+                for entry in data.get("transfer_queue") or []:
+                    if not isinstance(entry, dict):
+                        continue
+                    code, target, subject = (str(entry.get(k) or "").strip()
+                                             for k in ("source", "target", "subject"))
+                    name = transfer.course_name(entry.get("name"))
+                    key = transfer.course_key(code)
+                    if (subject and name and key and key == transfer.course_key(target)
+                            and code != target and code not in self.watch_pairs):
+                        self._queue_pair(transfer.Section(code, subject, name), target)
+                self._sync_watch()
                 self.log("Đã tải cấu hình đã lưu.", "success")
             except Exception as e:
                 self.log(f"Lỗi tải cấu hình: {e}", "error")
@@ -396,7 +855,11 @@ class SniperApp:
             "nam_hoc":   self.nam_hoc_var.get(),
             "hoc_ky":    self.hoc_ky_var.get(),
             "delay":     delay,
-            "targets":   self.targets,
+            "targets":   [{"ma_mon": t["ma_mon"], "ma_lop_hp": t["ma_lop_hp"]} for t in self.targets],
+            "transfer_queue": [
+                {"source": item.code, "target": dest, "subject": item.subject, "name": item.name}
+                for item, dest in self.watch_pairs.values()
+            ],
         }
         try:
             with open(CONFIG_FILE, "w", encoding="utf-8") as f:
@@ -406,11 +869,30 @@ class SniperApp:
             return messagebox.askyesno("Không lưu được thiết lập", f"{e}\n\nĐóng ứng dụng mà không lưu?", parent=self.root)
 
     def on_closing(self):
+        if self.load_stop is not None:
+            self._stop_load()
+            self._close_after_watch()
+            return
+        if self.watch_stop is not None:
+            if messagebox.askokcancel("Đang canh chuyển lớp", "Dừng canh và đóng ứng dụng?", parent=self.root):
+                self._stop_watch()
+                self._close_after_watch()
+            return
+        if self.transfer_busy:
+            messagebox.showinfo("Đang xử lý", "Vui lòng chờ thao tác chuyển lớp hoàn tất.", parent=self.root)
+            return
         if self.is_running:
             if not messagebox.askokcancel("Đang chạy", "Tool đang chạy. Bạn có chắc muốn tắt không?"):
                 return
         if self.save_settings():
+            self.transfer_worker.shutdown(wait=False)
             self.root.destroy()
+
+    def _close_after_watch(self):
+        if self.transfer_busy:
+            self.root.after(100, self._close_after_watch)
+        else:
+            self.on_closing()
 
     # ══════════════════════════════════════════════════════════════════════════
     # Thread control
@@ -423,7 +905,7 @@ class SniperApp:
             self.start_thread()
 
     def start_thread(self):
-        if self.is_running:
+        if self.is_running or self.transfer_busy:
             return
         if not self.targets:
             self.tabs.select(0)
@@ -438,21 +920,25 @@ class SniperApp:
         delay = self._read_delay()
         if delay is None:
             return
+        self._reset_transfer()
         self.is_running = True
         self._update_ui_state(True)
         self.info_text.configure(text=f"Khoảng nghỉ {delay:g} giây")
 
-        config = {
-            "COOKIE":       self.cookie_var.get(),
-            "CONFIG_ID":    self.config_id_var.get(),
-            "NAM_HOC":      self.nam_hoc_var.get(),
-            "HOC_KY":       self.hoc_ky_var.get(),
-            "DELAY":        delay,
+        config = self._request_config()
+        config["DELAY"] = delay
+        self.registration_thread = threading.Thread(target=self.run_sniper, args=(config,), daemon=True)
+        self.registration_thread.start()
+
+    def _request_config(self):
+        return {
+            "COOKIE":       self.cookie_var.get().strip(),
+            "CONFIG_ID":    self.config_id_var.get().strip(),
+            "NAM_HOC":      self.nam_hoc_var.get().strip(),
+            "HOC_KY":       self.hoc_ky_var.get().strip(),
             "URL_GET_DATA": "https://hcmussh.edu.vn/api/dkmh/hoc-phan/get-data",
             "URL_REGISTER": "https://hcmussh.edu.vn/api/dkmh/dang-ky-hoc-phan",
         }
-        t = threading.Thread(target=self.run_sniper, args=(config,), daemon=True)
-        t.start()
 
     def stop_thread(self):
         self.is_running = False
@@ -460,46 +946,21 @@ class SniperApp:
         self.log("Đang dừng tool...", "warn")
 
     # ══════════════════════════════════════════════════════════════════════════
-    # Core sniper logic (untouched)
+    # Registration
     # ══════════════════════════════════════════════════════════════════════════
 
     def run_sniper(self, config):
         self.log("Bắt đầu chạy tool...", "INFO")
 
-        session = requests.Session()
-        headers = {
-            "User-Agent":      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            "Content-Type":    "application/x-www-form-urlencoded; charset=UTF-8",
-            "Cookie":          config["COOKIE"],
-            "Origin":          "https://hcmussh.edu.vn",
-            "Referer":         "https://hcmussh.edu.vn/user/dang-ky-hoc-phan",
-            "X-Requested-With":"XMLHttpRequest",
-        }
-        session.headers.update(headers)
+        with transfer.session_for(config) as session:
+            self._registration_loop(session, config)
 
+    def _registration_loop(self, session, config):
+        missing_names = set()
         while self.is_running and self.targets:
             try:
-                data_lobby = {
-                    "cauHinh[theoKeHoach]":     "1",
-                    "cauHinh[ngoaiKeHoach]":    "1",
-                    "cauHinh[ngoaiCtdt]":       "1",
-                    "cauHinh[chuyenLop]":       "1",
-                    "cauHinh[ghepLop]":         "0",
-                    "cauHinh[ngoaiNgu]":        "1",
-                    "cauHinh[heGhep]":          "",
-                    "cauHinh[isChanHocVuot]":   "0",
-                    "cauHinh[namHoc]":          config["NAM_HOC"],
-                    "cauHinh[hocKy]":           config["HOC_KY"],
-                    "cauHinh[id]":              config["CONFIG_ID"],
-                }
-
-                ts = int(time.time() * 1000)
-
                 self.log("Đang lấy dữ liệu các lớp...", "REQUEST")
-                response = session.post(
-                    f"{config['URL_GET_DATA']}?t={ts}",
-                    data=data_lobby, timeout=10
-                )
+                response = transfer.fetch_data(session, config)
 
                 if response.status_code != 200:
                     self.log(f"Lỗi lấy dữ liệu: {response.status_code}", "ERROR")
@@ -517,38 +978,40 @@ class SniperApp:
                         continue
 
                     for i in range(len(self.targets) - 1, -1, -1):
+                        if not self.is_running:
+                            break
                         target = self.targets[i]
-                        open_classes = self.find_all_open_classes(
-                            json_data, target["ma_mon"], target["ma_lop_hp"]
-                        )
-
-                        if open_classes:
-                            shot_fired = False
-                            for cls in open_classes:
-                                real_class_id = cls.get("maLopHocPhan") or cls.get("maHocPhan")
-                                si_so    = int(cls.get("siSo", 0))
-                                max_slot = int(cls.get("soLuongDuKien", 100))
-
-                                if self.is_conflict(real_class_id, json_data):
-                                    self.log(f"⚠️ {real_class_id} ({si_so}/{max_slot}): Bị TRÙNG LỊCH! Tìm lớp khác...", "WARNING")
-                                    continue
-
-                                self.log(f"🔥 CÓ SLOT TẠI {real_class_id} (LỊCH SẠCH)! BẮN NGAY...", "SUCCESS")
-                                if self.fire_registration(session, config, target, real_class_id):
-                                    self.log(f"Xóa {target['ten_goi_nho']} khỏi danh sách", "SUCCESS")
-                                    self.targets.pop(i)
-                                    self.root.after(0, self._refresh_tree)
-                                    shot_fired = True
-                                    break
-
-                            if not shot_fired:
-                                self.log(f"Môn {target['ten_goi_nho']}: Các lớp đều trùng lịch.", "ERROR")
+                        subject = target["ma_mon"]
+                        name, open_classes = transfer.registration_options(json_data, subject, target["ma_lop_hp"])
+                        if name and name != target.get("ten_mon_full"):
+                            target["ten_mon_full"] = name
+                            self.root.after(0, self._refresh_tree)
+                        if name:
+                            missing_names.discard(subject)
+                        for cls in open_classes:
+                            code = transfer.section_code(cls)
+                            if self.is_conflict(code, json_data):
+                                self.log(f"{code} trùng lịch. Đang tìm lớp khác.", "WARNING")
+                                continue
+                            full_name = transfer.course_name(cls.get("tenMonHoc")) or name or target.get("ten_mon_full")
+                            if not full_name:
+                                if subject not in missing_names:
+                                    self.log(f"{subject} còn chỗ nhưng trường chưa trả tên môn. "
+                                             "Sẽ kiểm tra lại ở lượt sau.", "WARNING")
+                                    missing_names.add(subject)
+                                continue
+                            if not self.is_running:
+                                break
+                            if self.fire_registration(session, config, subject, code, full_name):
+                                self.targets.pop(i)
+                                self.root.after(0, self._refresh_tree)
+                                break
 
                 except Exception as e:
                     self.log(f"Lỗi xử lý danh sách lớp: {e}", "ERROR")
 
             except Exception as e:
-                self.log(f"Lỗi mạng: {e}", "ERROR")
+                self.log(transfer.error_message(e), "ERROR")
 
             time.sleep(config["DELAY"])
 
@@ -558,7 +1021,7 @@ class SniperApp:
         elif not self.is_running:
             self.log("Đã dừng theo yêu cầu.", "INFO")
 
-    def is_conflict(self, target_class_id, json_data):
+    def is_conflict(self, target_class_id, json_data, exclude=None):
         registered_classes = json_data.get("hocPhanDangKy", [])
         if not registered_classes:
             return False
@@ -566,13 +1029,16 @@ class SniperApp:
         if not all_weeks:
             return False
 
-        registered_ids = [c.get("maHocPhan") for c in registered_classes if c.get("maHocPhan")]
+        registered_ids = {
+            code for row in registered_classes if transfer.section_code(row) != exclude
+            for code in (row.get("maHocPhan"), row.get("maLopHocPhan")) if code
+        }
 
         if target_class_id in registered_ids:
             return True
 
-        target_weeks     = [w for w in all_weeks if w.get("maHocPhan") == target_class_id and not w.get("isNgayLe")]
-        registered_weeks = [w for w in all_weeks if w.get("maHocPhan") in registered_ids    and not w.get("isNgayLe")]
+        target_weeks = [w for w in all_weeks if transfer.section_code(w) == target_class_id and not w.get("isNgayLe")]
+        registered_weeks = [w for w in all_weeks if transfer.section_code(w) in registered_ids and not w.get("isNgayLe")]
 
         for t_week in target_weeks:
             t_start, t_end = t_week.get("ngayBatDau", 0), t_week.get("ngayKetThuc", 0)
@@ -582,59 +1048,15 @@ class SniperApp:
                     return True
         return False
 
-    def find_all_open_classes(self, obj, subject_id, specific_class_id=""):
-        results = []
-
-        def _search(node):
-            if isinstance(node, dict):
-                if specific_class_id and len(specific_class_id) > 5:
-                    match = (node.get("maHocPhan") == specific_class_id or
-                             node.get("maLopHocPhan") == specific_class_id)
-                else:
-                    match = node.get("maMonHoc") == subject_id
-                if match:
-                    cid = node.get("maLopHocPhan") or node.get("maHocPhan")
-                    if cid:
-                        si_so     = int(node.get("siSo", 9999))
-                        max_slot  = int(node.get("soLuongDuKien", 100))
-                        tinh_trang= int(node.get("tinhTrang", 2))
-                        if si_so < max_slot and tinh_trang != 3:
-                            results.append(node)
-
-                for v in node.values():
-                    _search(v)
-            elif isinstance(node, list):
-                for item in node:
-                    _search(item)
-
-        _search(obj)
-
-        # Deduplicate
-        seen, unique = set(), []
-        for cls in results:
-            cid = cls.get("maLopHocPhan") or cls.get("maHocPhan")
-            if cid not in seen:
-                seen.add(cid)
-                unique.append(cls)
-        return unique
-
-    def fire_registration(self, session, config, target, found_class_id):
+    def fire_registration(self, session, config, subject, found_class_id, full_name):
         payload = {
             "hocPhan":                        found_class_id,
-            "filter[cauHinh][id]":            config["CONFIG_ID"],
-            "filter[cauHinh][namHoc]":        config["NAM_HOC"],
-            "filter[cauHinh][hocKy]":         config["HOC_KY"],
-            "filter[maMonHoc]":               target["ma_mon"],
-            "filter[isHocVuot]":              "false",
-            "filter[loaiMonHoc]":             "0",
-            "filter[tkbSoLuongDuKienMax]":    "200",
-            "filter[tenMonHoc]":              target["ten_mon_full"],
-            "filter[theoKeHoach]":            "true",
+            **transfer.course_filters(config, subject, full_name),
             "filter[rotMon]":                 "5",
         }
         ts = int(time.time() * 1000)
         try:
-            self.log(f"Sending registration request to {found_class_id}", "REQUEST")
+            self.log(f"Đang đăng ký {found_class_id} · {full_name}", "REQUEST")
             res = session.post(f"{config['URL_REGISTER']}?t={ts}", data=payload, timeout=5)
             if res.status_code == 200:
                 if "maLoaiDky" in res.text:
@@ -651,7 +1073,7 @@ class SniperApp:
             else:
                 self.log(f"Đăng ký thất bại (HTTP {res.status_code})", "ERROR")
         except Exception as e:
-            self.log(f"Lỗi kết nối khi bắn: {e}", "ERROR")
+            self.log(transfer.error_message(e), "ERROR")
         return False
 
 

@@ -30,7 +30,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='USSH_Sniper_V5_GUI',
+    name='USSH_Sniper',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
