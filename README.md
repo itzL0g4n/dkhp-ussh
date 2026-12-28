@@ -11,8 +11,6 @@ dkhp-GUI/
 ├── sniper_config.example.json  # Mẫu cấu hình (copy thành sniper_config.json nếu cần)
 ├── requirements.txt            # Các thư viện Python cần thiết
 ├── USSH_Sniper.spec            # Cấu hình đóng gói .exe bằng PyInstaller
-├── test_registration.py        # Unit test cho luồng đăng ký & tra tên môn
-├── test_transfer.py            # Unit test cho luồng chuyển lớp
 ├── assets/
 │   └── logo_ussh.png           # Logo hiển thị trên giao diện
 └── scripts/
@@ -26,12 +24,6 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 python sniper_gui.py
-```
-
-Chạy kiểm thử:
-
-```powershell
-python -m unittest discover -v
 ```
 
 ## Lấy Config ID đợt đăng ký
