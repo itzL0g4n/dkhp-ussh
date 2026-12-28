@@ -2,6 +2,8 @@
 
 Công cụ hỗ trợ săn lớp học phần và chuyển lớp tự động cho sinh viên USSH (ĐHKHXH&NV - ĐHQG TP.HCM), có giao diện đồ họa (CustomTkinter), tự động tra tên môn từ cổng trường và kiểm tra trùng lịch.
 
+![Giao diện USSH Sniper v5](assets/preview.png)
+
 ## Cấu trúc dự án
 
 ```text
@@ -12,7 +14,8 @@ dkhp-GUI/
 ├── requirements.txt            # Các thư viện Python cần thiết
 ├── USSH_Sniper.spec            # Cấu hình đóng gói .exe bằng PyInstaller
 ├── assets/
-│   └── logo_ussh.png           # Logo hiển thị trên giao diện
+│   ├── logo_ussh.png           # Logo hiển thị trên giao diện
+│   └── preview.png             # Ảnh minh họa giao diện
 └── scripts/
     └── dan_vao_console.js      # Script lấy Config ID (idDot), năm học, học kỳ
 ```
