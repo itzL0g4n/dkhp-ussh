@@ -97,8 +97,12 @@ class SniperApp:
         self.watch_pairs = {}
         self.transfer_worker = ThreadPoolExecutor(max_workers=1)
         self.registration_thread = None
+        self.script_text = ""
+        self.script_error = None
+        self._copy_reset_job = None
 
         self._setup_ttk_styles()
+        self._load_script()
         self._build_header()
         body = ctk.CTkFrame(root, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=18, pady=16)
@@ -110,13 +114,16 @@ class SniperApp:
         self.tabs.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
         courses = ctk.CTkFrame(self.tabs, fg_color=SURFACE, corner_radius=0)
         self.transfer_tab = ctk.CTkFrame(self.tabs, fg_color=SURFACE, corner_radius=0)
+        self.script_tab = ctk.CTkFrame(self.tabs, fg_color=SURFACE, corner_radius=0)
         self.settings = ctk.CTkFrame(self.tabs, fg_color=SURFACE, corner_radius=0)
         self.tabs.add(courses, text="Học phần")
         self.tabs.add(self.transfer_tab, text="Chuyển lớp")
+        self.tabs.add(self.script_tab, text="Script")
         self.tabs.add(self.settings, text="Thiết lập")
         self.tabs.enable_traversal()
         self._build_targets(courses)
         self._build_transfer()
+        self._build_script()
         self._build_settings(self.settings)
 
         journal = ctk.CTkFrame(body, fg_color=CONSOLE, corner_radius=10)
@@ -279,6 +286,105 @@ class SniperApp:
         self.watch_btn = button(actions, "Bắt đầu canh", self._confirm_watch, primary=True, width=158)
         self.watch_btn.pack(side="right")
 
+    def _load_script(self):
+        try:
+            with open(resource_path(os.path.join("scripts", "dan_vao_console.js")),
+                      "r", encoding="utf-8-sig") as source:
+                self.script_text = source.read()
+        except OSError as exc:
+            self.script_text = ""
+            self.script_error = str(exc)
+
+    def _build_script(self):
+        panel = ctk.CTkFrame(self.script_tab, fg_color="transparent")
+        panel.pack(fill="both", expand=True, padx=16, pady=12)
+
+        title_row = ctk.CTkFrame(panel, fg_color="transparent")
+        title_row.pack(fill="x", pady=(0, 3))
+        label(title_row, "Script lấy mã đợt", 21, bold=True).pack(side="left")
+        label(title_row, "  dan_vao_console.js  ", 12, TEAL, True, fg_color=TINT,
+              corner_radius=6).pack(side="left", padx=9)
+        label(panel, "Dán vào Console của trang đăng ký học phần để xem mã đợt, năm học và học kỳ.",
+              12, MUTED).pack(anchor="w", pady=(0, 8))
+
+        guide = ctk.CTkFrame(panel, fg_color=TINT, corner_radius=8)
+        guide.pack(fill="x", pady=(0, 10))
+        label(guide, "Hướng dẫn sử dụng", 13, TEAL, True, fg_color=TINT).pack(
+            anchor="w", padx=12, pady=(9, 4))
+        help_text = "\n".join((
+            "1. Mở trang đăng ký học phần trên trình duyệt, nhấn F12 và chọn tab Console.",
+            "2. Bấm “Sao chép script”, dán toàn bộ nội dung vào Console rồi nhấn Enter.",
+            "3. Xem thông báo ở góc trên bên phải trang: Mã đợt · Năm học · Học kỳ.",
+            "4. Chưa thấy mã thì chọn lại đợt trong trang và giữ nguyên tab, không cần F5.",
+            "5. Điền các giá trị vừa lấy vào tab “Thiết lập” của ứng dụng.",
+        ))
+        self.script_help = tk.Label(guide, text=help_text, bg=TINT, fg=INK,
+                                    font=("Segoe UI", 11), justify="left", anchor="w",
+                                    wraplength=560)
+        self.script_help.pack(fill="x", padx=12, pady=(0, 9))
+        guide.bind("<Configure>",
+                   lambda event: self.script_help.configure(wraplength=max(220, event.width - 24)))
+
+        controls = ctk.CTkFrame(panel, fg_color="transparent")
+        controls.pack(fill="x", pady=(0, 6))
+        self.copy_script_btn = button(controls, "Sao chép script", self._copy_script,
+                                      primary=True, width=138)
+        self.copy_script_btn.pack(side="left")
+        if self.script_text:
+            lines = len(self.script_text.splitlines())
+            chars = f"{len(self.script_text):,}".replace(",", ".")
+            self.script_summary = f"Toàn bộ {lines} dòng · {chars} ký tự"
+        else:
+            self.script_summary = "Chưa đọc được nội dung script"
+            self.copy_script_btn.configure(state="disabled")
+        self.script_status = label(controls, self.script_summary, 12, MUTED)
+        self.script_status.pack(side="left", padx=10)
+        label(controls, "Nội dung đầy đủ", 12, MUTED).pack(side="right")
+
+        code = ctk.CTkFrame(panel, fg_color=CONSOLE, corner_radius=8)
+        code.pack(fill="both", expand=True)
+        area = tk.Frame(code, bg=CONSOLE)
+        area.pack(fill="both", expand=True, padx=8, pady=8)
+        self.script_box = tk.Text(area, state="normal", width=1, height=1, wrap="word",
+                                  font=("Consolas", 10), bg=CONSOLE, fg="#EDF6F5",
+                                  relief="flat", highlightthickness=0, padx=6, pady=6,
+                                  insertbackground="white", selectbackground=TEAL,
+                                  selectforeground="white")
+        scroll = ctk.CTkScrollbar(area, command=self.script_box.yview, fg_color=CONSOLE,
+                                  button_color="#48646B", button_hover_color="#6A858A", width=10)
+        scroll.pack(side="right", fill="y")
+        self.script_box.configure(yscrollcommand=scroll.set)
+        self.script_box.pack(fill="both", expand=True)
+        if self.script_text:
+            self.script_box.insert("1.0", self.script_text)
+        else:
+            self.script_box.insert("1.0", f"Chưa đọc được {os.path.join('scripts', 'dan_vao_console.js')}.\n"
+                                          f"{self.script_error or ''}")
+        self.script_box.configure(state="disabled")
+
+    def _copy_script(self):
+        if not self.script_text:
+            self.script_status.configure(text="Chưa có nội dung script để sao chép.", text_color="#A03936")
+            return
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.script_text)
+            self.root.update_idletasks()
+        except tk.TclError as exc:
+            self.script_status.configure(text=f"Chưa sao chép được: {exc}", text_color="#A03936")
+            return
+        self.copy_script_btn.configure(text="Đã sao chép ✓")
+        self.script_status.configure(text="Đã sao chép toàn bộ script vào bộ nhớ tạm.", text_color=TEAL)
+        self.log("Đã sao chép script dan_vao_console.js.", "success")
+        if self._copy_reset_job is not None:
+            self.root.after_cancel(self._copy_reset_job)
+        self._copy_reset_job = self.root.after(2000, self._reset_copy_script)
+
+    def _reset_copy_script(self):
+        self._copy_reset_job = None
+        self.copy_script_btn.configure(text="Sao chép script")
+        self.script_status.configure(text=self.script_summary, text_color=MUTED)
+
     def _sync_watch(self, event=None):
         self.watch_title.configure(text=f"Danh sách canh ({len(self.watch_pairs)})")
         editable = not self.transfer_busy and not self.is_running
@@ -332,6 +438,10 @@ class SniperApp:
             return
         if self.load_stop is not None:
             self.btn_action.configure(text="Dừng tải", command=self._stop_load, state="normal")
+            return
+        if self.tabs.select() == str(self.script_tab):
+            self.btn_action.configure(text="Sao chép script", command=self._copy_script,
+                                      state="normal" if self.script_text else "disabled")
             return
         transfer_active = self.tabs.select() == str(self.transfer_tab)
         self.btn_action.configure(text="Tải lớp đã đăng ký" if transfer_active else "Bắt đầu đăng ký",
