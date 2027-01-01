@@ -29,6 +29,12 @@ pip install -r requirements.txt
 python sniper_gui.py
 ```
 
+## Video hướng dẫn sử dụng USSH Sniper
+
+>
+> [![YouTube](https://img.shields.io/badge/YouTube-USSH%20Sniper%20Tutorial-red?style=for-the-badge&logo=youtube&logoColor=white)](https://youtu.be/U34uShcdHCA) &nbsp; [![Link](https://img.shields.io/badge/Watch%20Now-HD%20Video-181717?style=for-the-badge&logo=googlevideo&logoColor=white)](https://youtu.be/U34uShcdHCA)
+
+
 ## Lấy Config ID đợt đăng ký
 
 1. Mở trang đăng ký học phần trên trình duyệt và mở DevTools (`F12` -> tab **Console**).
